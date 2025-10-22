@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sorteador de Vagas de RPG</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f0f2f5; color: #333; margin: 0; padding: 20px; display: flex; justify-content: center; }
+        .container { max-width: 800px; width: 100%; background-color: #fff; padding: 25px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h1, h2 { text-align: center; color: #4a4a4a; }
+        .input-section, .inscritos-section { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+        #script-url { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
+        #inscritos-input { width: 100%; min-height: 150px; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace; }
+        .buttons-section { display: flex; justify-content: center; gap: 15px; margin-bottom: 20px; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; border: none; border-radius: 5px; color: #fff; background-color: #007bff; transition: background-color 0.3s; }
+        button:disabled { background-color: #aaa; cursor: not-allowed; }
+        button:hover:not(:disabled) { background-color: #0056b3; }
+        #botao-copiar { background-color: #28a745; }
+        #botao-copiar:hover:not(:disabled) { background-color: #218838; }
+        .results-section { margin-top: 20px; border-top: 1px solid #eee; padding-top: 20px; }
+        ol { list-style: none; padding-left: 0; }
+        li { display: flex; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid #eee; background-color: #fafafa; }
+        li:nth-child(odd) { background-color: #f1f1f1; }
+        li input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
+        li label { flex-grow: 1; cursor: pointer; }
+        .select-all-container { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: bold; }
+        .tier-separator { font-weight: bold; text-align: center; margin: 15px 0; padding: 5px; background-color: #e9ecef; border-radius: 4px; list-style: none; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🎲 Sorteador de Vagas de RPG</h1>
+    <div class="input-section">
+        <label for="script-url">1. Cole a URL e carregue os dados da planilha:</label>
+        <input type="text" id="script-url" placeholder="https://script.google.com/macros/s/..." value="https://script.google.com/macros/s/AKfycbwtJX6qO6NIwoN4XQRGqp4gi8Na3Q4P5vCrjl5PXd3i8Z-78hrZ6feMCZIOEKZkmwF4/exec">
+        <button id="botao-carregar">Carregar Dados</button>
+    </div>
+
+    <div class="inscritos-section">
+        <label for="inscritos-input">2. Cole a lista de inscritos e selecione-os na lista abaixo:</label>
+        <textarea id="inscritos-input" placeholder="Joy | Ravy | Druida [4/2]&#10;HDharder | Lee[5/0]&#10;Thiago|Kuma 5[0]..."></textarea>
+        <button id="botao-selecionar" disabled>Selecionar Inscritos na Lista</button>
+    </div>
+
+    <div class="buttons-section">
+        <button id="botao-sortear" disabled>3. Realizar Sorteio dos Selecionados</button>
+    </div>
+
+    <div class="results-section" id="secao-resultados">
+        <h2 id="titulo-resultado">Aguardando dados...</h2>
+        <div id="lista-jogadores"></div>
+        <button id="botao-copiar" style="display: none; margin-top: 20px;">Copiar Resultado</button>
+    </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    // Referências a todos os elementos
+    const urlInput = document.getElementById('script-url');
+    const loadButton = document.getElementById('botao-carregar');
+    const inscritosInput = document.getElementById('inscritos-input');
+    const selectButton = document.getElementById('botao-selecionar');
+    const sortButton = document.getElementById('botao-sortear');
+    const copyButton = document.getElementById('botao-copiar');
+    const resultsTitle = document.getElementById('titulo-resultado');
+    const playerListDiv = document.getElementById('lista-jogadores');
+    let listaJogadoresPriorizada = [];
+
+    // PASSO 1: Carrega os dados da planilha e exibe a lista completa com checkboxes
+    loadButton.addEventListener('click', async () => {
+        const url = urlInput.value.trim();
+        if (!url) { alert('Por favor, insira a URL do Google Apps Script.'); return; }
+        resultsTitle.textContent = 'Carregando dados da planilha...';
+        playerListDiv.innerHTML = '';
+        sortButton.disabled = true;
+        selectButton.disabled = true;
+        copyButton.style.display = 'none';
+        try {
+            const response = await fetch(url);
+            let jogadores = await response.json();
+            if (jogadores.error) throw new Error(jogadores.error);
+            jogadores = jogadores.filter(j => j.nome.toLowerCase() !== 'nome');
+            listaJogadoresPriorizada = ordenarPorPrioridade(jogadores);
+            exibirListaComCheckboxes(listaJogadoresPriorizada, 'Ordem de Prioridade');
+            sortButton.disabled = false;
+            selectButton.disabled = false;
+        } catch (error) {
+            resultsTitle.textContent = 'Erro ao carregar os dados!';
+            playerListDiv.innerHTML = `<p style="color: red;">Verifique se a URL está correta.<br>Erro: ${error.message}</p>`;
+        }
+    });
+
+    // PASSO 2: Lê a caixa de texto e marca os checkboxes correspondentes
+    selectButton.addEventListener('click', () => {
+        const inscritosTexto = inscritosInput.value.trim();
+        if (!inscritosTexto) {
+            alert('Por favor, cole a lista de jogadores inscritos.');
+            return;
+        }
+        const nomesInscritos = new Set(inscritosTexto.split('\n')
+            .map(line => line.split(/[\s|]/)[0].trim().toLowerCase())
+            .filter(name => name !== '')
+        );
+        document.querySelectorAll('.player-checkbox').forEach(checkbox => {
+            checkbox.checked = nomesInscritos.has(checkbox.value.toLowerCase());
+        });
+        updateSelectedCount(); // Atualiza o contador
+    });
+
+    // PASSO 3: Realiza o sorteio com base nos checkboxes que estão marcados
+    sortButton.addEventListener('click', () => {
+        const checkboxesMarcados = document.querySelectorAll('.player-checkbox:checked');
+        const nomesSelecionados = new Set(Array.from(checkboxesMarcados).map(cb => cb.value));
+        if (nomesSelecionados.size === 0) {
+            alert('Nenhum jogador selecionado para o sorteio!');
+            return;
+        }
+        const jogadoresSelecionados = listaJogadoresPriorizada.filter(j => nomesSelecionados.has(j.nome));
+        const listaSorteada = realizarSorteio(jogadoresSelecionados);
+        exibirListaFinal(listaSorteada, '🎉 Resultado Final do Sorteio 🎉');
+        copyButton.style.display = 'block';
+    });
+
+    // --- FUNÇÕES AUXILIARES ---
+
+    function exibirListaComCheckboxes(lista, titulo) {
+        resultsTitle.textContent = titulo;
+        playerListDiv.innerHTML = '';
+        const selectAllContainer = document.createElement('div');
+        selectAllContainer.className = 'select-all-container';
+        selectAllContainer.innerHTML = `
+            <div>
+                <input type="checkbox" id="select-all">
+                <label for="select-all">Selecionar/Desselecionar Todos</label>
+            </div>
+            <span id="selected-count">0 selecionados</span>
+        `;
+        playerListDiv.appendChild(selectAllContainer);
+        const ol = document.createElement('ol');
+        let ultimoScore = null;
+        lista.forEach((jogador, index) => {
+            if (jogador.prioridade.score !== ultimoScore) {
+                if (ultimoScore !== null) {
+                    const separator = document.createElement('li');
+                    separator.className = 'tier-separator';
+                    separator.textContent = 'Fim do Grupo de Prioridade';
+                    ol.appendChild(separator);
+                }
+                ultimoScore = jogador.prioridade.score;
+            }
+            const li = document.createElement('li');
+            const checkboxId = `player-${index}`;
+            li.innerHTML = `
+                <input type="checkbox" class="player-checkbox" id="${checkboxId}" value="${jogador.nome}">
+                <label for="${checkboxId}">${jogador.nome} (Critério: ${jogador.prioridade.descricao})</label>
+            `;
+            ol.appendChild(li);
+        });
+        playerListDiv.appendChild(ol);
+
+        // Adiciona os eventos para os checkboxes atualizarem o contador
+        document.getElementById('select-all').addEventListener('change', (event) => {
+            document.querySelectorAll('.player-checkbox').forEach(checkbox => {
+                checkbox.checked = event.target.checked;
+            });
+            updateSelectedCount();
+        });
+        document.querySelectorAll('.player-checkbox').forEach(checkbox => {
+            checkbox.addEventListener('change', updateSelectedCount);
+        });
+    }
+
+    function updateSelectedCount() {
+        const count = document.querySelectorAll('.player-checkbox:checked').length;
+        document.getElementById('selected-count').textContent = `${count} selecionados`;
+    }
+
+    function exibirListaFinal(lista, titulo) {
+        resultsTitle.textContent = titulo;
+        playerListDiv.innerHTML = '';
+        const ol = document.createElement('ol');
+        ol.style.listStyleType = 'decimal';
+        ol.style.paddingLeft = '20px';
+        lista.forEach(jogador => {
+            const li = document.createElement('li');
+            li.textContent = `${jogador.nome} (Critério: ${jogador.prioridade.descricao})`;
+            ol.appendChild(li);
+        });
+        playerListDiv.appendChild(ol);
+    }
+
+    function calcularPrioridade(jogador) {
+        if (jogador.semanasSemJogar >= 1000) return { score: 1, descricao: 'Nunca jogou' };
+        if (jogador.semanasSemJogar >= 2) return { score: 2, descricao: `Está há ${jogador.semanasSemJogar} semanas sem jogar` };
+        if (jogador.jogosEstaSemana === 0) return { score: 5, descricao: 'Não jogou esta semana' };
+        return { score: 6 + jogador.jogosEstaSemana, descricao: `Jogou ${jogador.jogosEstaSemana} vez(es) esta semana` };
+    }
+    
+    // O resto do código (ordenar, sortear, copiar) não precisa de alterações
+    function ordenarPorPrioridade(jogadores) {
+        return jogadores.map(j => ({ ...j, prioridade: calcularPrioridade(j) }))
+                        .sort((a, b) => {
+                            if (a.prioridade.score === b.prioridade.score) return a.nome.localeCompare(b.nome);
+                            return a.prioridade.score - b.prioridade.score;
+                        });
+    }
+    function realizarSorteio(jogadoresOrdenados) {
+        const resultadoFinal = []; const grupos = {};
+        jogadoresOrdenados.forEach(jogador => {
+            const score = jogador.prioridade.score;
+            if (!grupos[score]) grupos[score] = [];
+            grupos[score].push(jogador);
+        });
+        Object.keys(grupos).sort((a,b) => a - b).forEach(score => {
+            const grupo = grupos[score];
+            for (let i = grupo.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [grupo[i], grupo[j]] = [grupo[j], grupo[i]];
+            }
+            resultadoFinal.push(...grupo);
+        });
+        return resultadoFinal;
+    }
+    copyButton.addEventListener('click', () => {
+        let textoParaCopiar = '';
+        const items = playerListDiv.querySelectorAll('li');
+
+        items.forEach(item => {
+            // Pega o texto completo, ex: "HD (Critério: Não jogou esta semana)"
+            const textoCompleto = item.textContent;
+            // Divide o texto no caractere " (" e pega a primeira parte, que é o nome.
+            const nomeDoJogador = textoCompleto.split(' (')[0];
+            // Monta a string no formato @Nome com uma quebra de linha
+            textoParaCopiar += `@${nomeDoJogador}\n`;
+        });
+
+        navigator.clipboard.writeText(textoParaCopiar).then(() => {
+            copyButton.textContent = 'Copiado!';
+            setTimeout(() => { copyButton.textContent = 'Copiar Resultado'; }, 2000);
+        });
+    });
+});
+</script>
+</body>
+</html>
